@@ -6,6 +6,7 @@ The default setup is:
 
 - Primary symbol: `MU`
 - Market confirmation: `QQQ->NDX`
+- Memory sector confirmation: `DRAM` / Roundhill Memory ETF
 - Signals and VWAP for the confirmation pane use QQQ's tradable ETF data.
 - Displayed confirmation prices are mapped into Nasdaq-100 points using the current `^NDX / QQQ` ratio.
 
@@ -36,6 +37,11 @@ QQQ:
 - Signals use QQQ.
 - Points are scaled by `NDX / QQQ`.
 - Example: if the ratio is `41`, QQQ `+1.5` maps to roughly NDX `+61.5`.
+
+DRAM ETF:
+
+- Target 1: `+0.75%`
+- Target 2: `+1.50%`
 
 ## Install
 

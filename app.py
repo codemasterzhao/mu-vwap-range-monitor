@@ -126,7 +126,7 @@ HTML = r"""<!doctype html>
     }
     .chart { width: 100%; min-height: 420px; }
     #chart { height: calc(100vh - 250px); min-height: 480px; }
-    #contextChart { height: 430px; }
+    #contextChart, #dramChart { height: 430px; }
     .table-wrap {
       margin-top: 12px;
       overflow-x: auto;
@@ -148,7 +148,7 @@ HTML = r"""<!doctype html>
       header { align-items: flex-start; flex-direction: column; }
       .controls { justify-content: flex-start; }
       .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      #chart, #contextChart { height: 520px; }
+      #chart, #contextChart, #dramChart { height: 520px; }
     }
   </style>
 </head>
@@ -158,6 +158,7 @@ HTML = r"""<!doctype html>
     <div class="controls">
       <input id="symbol" value="MU" aria-label="symbol" />
       <input id="contextSymbol" value="QQQ->NDX" aria-label="context symbol" />
+      <input id="dramSymbol" value="DRAM" aria-label="dram symbol" />
       <select id="refresh">
         <option value="5">5s</option>
         <option value="10" selected>10s</option>
@@ -200,6 +201,22 @@ HTML = r"""<!doctype html>
         <tbody id="contextTrades"></tbody>
       </table>
     </section>
+    <div class="section-title" id="dramTitle">DRAM Confirmation</div>
+    <section class="grid">
+      <div class="card"><div class="label">Latest</div><div class="value" id="dramLatest">-</div><div class="sub" id="dramLatestSub">-</div></div>
+      <div class="card"><div class="label">VWAP</div><div class="value" id="dramVwap">-</div><div class="sub" id="dramVwapSub">-</div></div>
+      <div class="card"><div class="label">Dynamic Upper</div><div class="value" id="dramUpper">-</div><div class="sub" id="dramUpperSub">-</div></div>
+      <div class="card"><div class="label">Dynamic Lower</div><div class="value" id="dramLower">-</div><div class="sub" id="dramLowerSub">-</div></div>
+      <div class="card"><div class="label">Signal</div><div class="value" id="dramSignal">-</div><div class="sub" id="dramSignalSub">-</div></div>
+      <div class="card"><div class="label">Position</div><div class="value" id="dramPosition">-</div><div class="sub" id="dramPositionSub">-</div></div>
+    </section>
+    <section class="panel"><div id="dramChart" class="chart"></div></section>
+    <section class="table-wrap">
+      <table>
+        <thead><tr><th>#</th><th>Signal</th><th>Dir</th><th>Entry</th><th>Exit</th><th>Reason</th><th>PnL</th></tr></thead>
+        <tbody id="dramTrades"></tbody>
+      </table>
+    </section>
     <div class="footnote" id="status">Loading...</div>
   </main>
   <script>
@@ -219,6 +236,7 @@ HTML = r"""<!doctype html>
     function displaySymbol(symbol) {
       if (symbol === "QQQ->NDX") return "Nasdaq-100 Proxy";
       if (symbol === "^NDX" || symbol === "NDX") return "Nasdaq-100";
+      if (symbol === "DRAM") return "DRAM ETF";
       return symbol;
     }
 
@@ -261,10 +279,12 @@ HTML = r"""<!doctype html>
     async function loadData() {
       const symbol = document.getElementById("symbol").value.trim().toUpperCase() || "MU";
       const contextSymbol = document.getElementById("contextSymbol").value.trim().toUpperCase() || "QQQ->NDX";
-      const [data, contextData] = await Promise.all([fetchState(symbol), fetchState(contextSymbol)]);
+      const dramSymbol = document.getElementById("dramSymbol").value.trim().toUpperCase() || "DRAM";
+      const [data, contextData, dramData] = await Promise.all([fetchState(symbol), fetchState(contextSymbol), fetchState(dramSymbol)]);
 
       document.getElementById("primaryTitle").textContent = `${displaySymbol(data.symbol)} Primary`;
       document.getElementById("contextTitle").textContent = `${displaySymbol(contextData.symbol)} Market Confirmation`;
+      document.getElementById("dramTitle").textContent = `${displaySymbol(dramData.symbol)} Confirmation`;
       updateSummary(data, {
         latest: "latest", latestSub: "latestSub", vwap: "vwap", vwapSub: "vwapSub",
         upper: "upper", upperSub: "upperSub", lower: "lower", lowerSub: "lowerSub",
@@ -275,13 +295,20 @@ HTML = r"""<!doctype html>
         upper: "ctxUpper", upperSub: "ctxUpperSub", lower: "ctxLower", lowerSub: "ctxLowerSub",
         signal: "ctxSignal", signalSub: "ctxSignalSub", position: "ctxPosition", positionSub: "ctxPositionSub"
       });
+      updateSummary(dramData, {
+        latest: "dramLatest", latestSub: "dramLatestSub", vwap: "dramVwap", vwapSub: "dramVwapSub",
+        upper: "dramUpper", upperSub: "dramUpperSub", lower: "dramLower", lowerSub: "dramLowerSub",
+        signal: "dramSignal", signalSub: "dramSignalSub", position: "dramPosition", positionSub: "dramPositionSub"
+      });
 
       renderChart(data, "chart");
       renderChart(contextData, "contextChart");
+      renderChart(dramData, "dramChart");
       renderTrades(data.trades, "trades");
       renderTrades(contextData.trades, "contextTrades");
+      renderTrades(dramData.trades, "dramTrades");
       document.getElementById("status").textContent =
-        `${displaySymbol(data.symbol)} ${data.session_date} ${data.latest.time_pt} PT | ${displaySymbol(contextData.symbol)} ${contextData.session_date} ${contextData.latest.time_pt} PT | source: Yahoo Finance 1m chart, minute-level and may be delayed | updated ${new Date().toLocaleTimeString()}`;
+        `${displaySymbol(data.symbol)} ${data.session_date} ${data.latest.time_pt} PT | ${displaySymbol(contextData.symbol)} ${contextData.session_date} ${contextData.latest.time_pt} PT | ${displaySymbol(dramData.symbol)} ${dramData.session_date} ${dramData.latest.time_pt} PT | source: Yahoo Finance 1m chart, minute-level and may be delayed | updated ${new Date().toLocaleTimeString()}`;
     }
 
     function renderChart(data, targetId) {
@@ -390,6 +417,7 @@ HTML = r"""<!doctype html>
     document.getElementById("refresh").addEventListener("change", schedule);
     document.getElementById("symbol").addEventListener("change", () => loadData().catch(err => document.getElementById("status").textContent = err.message));
     document.getElementById("contextSymbol").addEventListener("change", () => loadData().catch(err => document.getElementById("status").textContent = err.message));
+    document.getElementById("dramSymbol").addEventListener("change", () => loadData().catch(err => document.getElementById("status").textContent = err.message));
     loadData().catch(err => document.getElementById("status").textContent = err.message);
     schedule();
   </script>
@@ -521,6 +549,8 @@ def target_points(symbol: str, entry: float) -> tuple[float, float, bool]:
     sym = symbol.upper()
     if sym == "MU":
         return 10.0, 20.0, True
+    if sym == "DRAM":
+        return entry * 0.0075, entry * 0.015, False
     if is_nasdaq_100(symbol):
         return entry * 0.002, entry * 0.004, False
     return 1.5, 3.0, False
