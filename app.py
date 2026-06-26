@@ -92,6 +92,16 @@ HTML = r"""<!doctype html>
       padding: 10px 12px;
       min-height: 74px;
     }
+    .confirm-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(150px, 1fr));
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .confirm-table td:nth-child(3) { font-weight: 700; }
+    .pill-long { color: var(--green); }
+    .pill-short { color: var(--red); }
+    .pill-neutral { color: var(--amber); }
     .label {
       font-size: 12px;
       color: var(--muted);
@@ -148,6 +158,7 @@ HTML = r"""<!doctype html>
       header { align-items: flex-start; flex-direction: column; }
       .controls { justify-content: flex-start; }
       .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .confirm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       #chart, #contextChart, #dramChart { height: 520px; }
     }
   </style>
@@ -195,6 +206,19 @@ HTML = r"""<!doctype html>
       <div class="card"><div class="label">Position</div><div class="value" id="ctxPosition">-</div><div class="sub" id="ctxPositionSub">-</div></div>
     </section>
     <section class="panel"><div id="contextChart" class="chart"></div></section>
+    <div class="section-title">NDX High-Win Confirmation Board</div>
+    <section class="confirm-grid">
+      <div class="card"><div class="label">Verdict</div><div class="value" id="confirmVerdict">-</div><div class="sub" id="confirmVerdictSub">-</div></div>
+      <div class="card"><div class="label">Long Support</div><div class="value signal-long" id="confirmLong">-</div><div class="sub" id="confirmLongSub">-</div></div>
+      <div class="card"><div class="label">Short Support</div><div class="value signal-short" id="confirmShort">-</div><div class="sub" id="confirmShortSub">-</div></div>
+      <div class="card"><div class="label">Rule</div><div class="value" id="confirmRule">5 / 7</div><div class="sub">QQQ + SMH + at least 3 mega-cap names</div></div>
+    </section>
+    <section class="table-wrap">
+      <table class="confirm-table">
+        <thead><tr><th>Symbol</th><th>Role</th><th>Side</th><th>Last</th><th>VWAP</th><th>Dist</th><th>Open</th><th>Time</th></tr></thead>
+        <tbody id="confirmationRows"></tbody>
+      </table>
+    </section>
     <section class="table-wrap">
       <table>
         <thead><tr><th>#</th><th>Signal</th><th>Dir</th><th>Entry</th><th>Exit</th><th>Reason</th><th>PnL</th></tr></thead>
@@ -249,6 +273,13 @@ HTML = r"""<!doctype html>
       return data;
     }
 
+    async function fetchConfirmation() {
+      const response = await fetch(`/api/confirmation?_=${Date.now()}`, { cache: "no-store" });
+      const data = await response.json();
+      if (data.error) throw new Error(data.error);
+      return data;
+    }
+
     function updateSummary(data, ids) {
       document.getElementById(ids.latest).textContent = fmt(data.latest.close);
       document.getElementById(ids.latestSub).textContent = `${data.latest.time_pt} PT`;
@@ -280,7 +311,7 @@ HTML = r"""<!doctype html>
       const symbol = document.getElementById("symbol").value.trim().toUpperCase() || "MU";
       const contextSymbol = document.getElementById("contextSymbol").value.trim().toUpperCase() || "QQQ->NDX";
       const dramSymbol = document.getElementById("dramSymbol").value.trim().toUpperCase() || "DRAM";
-      const [data, contextData, dramData] = await Promise.all([fetchState(symbol), fetchState(contextSymbol), fetchState(dramSymbol)]);
+      const [data, contextData, dramData, confirmationData] = await Promise.all([fetchState(symbol), fetchState(contextSymbol), fetchState(dramSymbol), fetchConfirmation()]);
 
       document.getElementById("primaryTitle").textContent = `${displaySymbol(data.symbol)} Primary`;
       document.getElementById("contextTitle").textContent = `${displaySymbol(contextData.symbol)} Market Confirmation`;
@@ -304,11 +335,37 @@ HTML = r"""<!doctype html>
       renderChart(data, "chart");
       renderChart(contextData, "contextChart");
       renderChart(dramData, "dramChart");
+      renderConfirmation(confirmationData);
       renderTrades(data.trades, "trades");
       renderTrades(contextData.trades, "contextTrades");
       renderTrades(dramData.trades, "dramTrades");
       document.getElementById("status").textContent =
         `${displaySymbol(data.symbol)} ${data.session_date} ${data.latest.time_pt} PT | ${displaySymbol(contextData.symbol)} ${contextData.session_date} ${contextData.latest.time_pt} PT | ${displaySymbol(dramData.symbol)} ${dramData.session_date} ${dramData.latest.time_pt} PT | source: Yahoo Finance 1m chart, minute-level and may be delayed | updated ${new Date().toLocaleTimeString()}`;
+    }
+
+    function sideClass(side) {
+      if (side === "LONG") return "pill-long";
+      if (side === "SHORT") return "pill-short";
+      return "pill-neutral";
+    }
+
+    function renderConfirmation(data) {
+      const verdict = document.getElementById("confirmVerdict");
+      verdict.textContent = data.verdict.action;
+      verdict.className = `value ${clsForSignal(data.verdict.direction)}`;
+      document.getElementById("confirmVerdictSub").textContent = data.verdict.reason;
+      document.getElementById("confirmLong").textContent = `${data.counts.long_total}/7`;
+      document.getElementById("confirmLongSub").textContent = `QQQ ${data.counts.qqq_long ? "yes" : "no"} | SMH ${data.counts.smh_long ? "yes" : "no"} | mega ${data.counts.mega_long}/5`;
+      document.getElementById("confirmShort").textContent = `${data.counts.short_total}/7`;
+      document.getElementById("confirmShortSub").textContent = `QQQ ${data.counts.qqq_short ? "yes" : "no"} | SMH ${data.counts.smh_short ? "yes" : "no"} | mega ${data.counts.mega_short}/5`;
+
+      const body = document.getElementById("confirmationRows");
+      body.innerHTML = "";
+      for (const row of data.rows) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `<td>${row.symbol}</td><td>${row.role}</td><td class="${sideClass(row.side)}">${row.side}</td><td>${fmt(row.last)}</td><td>${fmt(row.vwap)}</td><td>${fmt(row.dist_vwap_pct)}%</td><td>${fmt(row.from_open_pct)}%</td><td>${row.time_pt} PT</td>`;
+        body.appendChild(tr);
+      }
     }
 
     function renderChart(data, targetId) {
@@ -789,6 +846,101 @@ def qqq_to_ndx_state(max_trades: int) -> dict:
     return payload
 
 
+CONFIRMATION_SYMBOLS = (
+    ("QQQ", "index proxy"),
+    ("SMH", "semiconductor"),
+    ("NVDA", "mega-cap"),
+    ("MSFT", "mega-cap"),
+    ("AAPL", "mega-cap"),
+    ("AMZN", "mega-cap"),
+    ("META", "mega-cap"),
+)
+
+
+def confirmation_side(row: dict, tol_pct: float = 0.03) -> str:
+    diff = (row["close"] / row["vwap"] - 1.0) * 100.0
+    if diff > tol_pct:
+        return "LONG"
+    if diff < -tol_pct:
+        return "SHORT"
+    return "NEUTRAL"
+
+
+def confirmation_board() -> dict:
+    rows = []
+    session_date = None
+    for symbol, role in CONFIRMATION_SYMBOLS:
+        result = yahoo_chart(symbol)
+        current_date, bars = bars_from_chart(result)
+        latest = bars[-1]
+        session_date = session_date or current_date
+        dist = (latest["close"] / latest["vwap"] - 1.0) * 100.0
+        rows.append(
+            {
+                "symbol": symbol,
+                "role": role,
+                "side": confirmation_side(latest),
+                "last": latest["close"],
+                "vwap": latest["vwap"],
+                "dist_vwap_pct": dist,
+                "from_open_pct": (latest["close"] / bars[0]["open"] - 1.0) * 100.0,
+                "time_pt": latest["time_pt"],
+                "session_date": current_date,
+            }
+        )
+
+    lookup = {row["symbol"]: row for row in rows}
+    mega_rows = [row for row in rows if row["role"] == "mega-cap"]
+    long_total = sum(1 for row in rows if row["side"] == "LONG")
+    short_total = sum(1 for row in rows if row["side"] == "SHORT")
+    mega_long = sum(1 for row in mega_rows if row["side"] == "LONG")
+    mega_short = sum(1 for row in mega_rows if row["side"] == "SHORT")
+    qqq_long = lookup["QQQ"]["side"] == "LONG"
+    qqq_short = lookup["QQQ"]["side"] == "SHORT"
+    smh_long = lookup["SMH"]["side"] == "LONG"
+    smh_short = lookup["SMH"]["side"] == "SHORT"
+
+    long_pass = qqq_long and smh_long and mega_long >= 3 and long_total >= 5
+    short_pass = qqq_short and smh_short and mega_short >= 3 and short_total >= 5
+    if long_pass and not short_pass:
+        verdict = {
+            "action": "LONG SUPPORT",
+            "direction": "LONG",
+            "reason": "Confirmation board supports long setups. Wait for breakout, first pullback hold, then continuation.",
+        }
+    elif short_pass and not long_pass:
+        verdict = {
+            "action": "SHORT SUPPORT",
+            "direction": "SHORT",
+            "reason": "Confirmation board supports short setups. Wait for breakdown, first pullback failure, then continuation.",
+        }
+    else:
+        verdict = {
+            "action": "NO CONSENSUS",
+            "direction": "WAIT",
+            "reason": "Need QQQ and SMH aligned plus at least 3 of 5 mega-cap names.",
+        }
+
+    return {
+        "session_date": session_date,
+        "rows": rows,
+        "counts": {
+            "long_total": long_total,
+            "short_total": short_total,
+            "mega_long": mega_long,
+            "mega_short": mega_short,
+            "qqq_long": qqq_long,
+            "qqq_short": qqq_short,
+            "smh_long": smh_long,
+            "smh_short": smh_short,
+            "long_pass": long_pass,
+            "short_pass": short_pass,
+        },
+        "verdict": verdict,
+        "rule": "Strict: QQQ aligned, SMH aligned, at least 3/5 mega-cap names aligned, and total support at least 5/7. Board is only a filter; entry still requires first pullback confirmation.",
+    }
+
+
 def state(symbol: str, max_trades: int) -> dict:
     normalized = symbol.upper().replace(" ", "")
     if normalized in {"QQQ->NDX", "QQQ-NDX", "QQQ2NDX", "QQQTONDX", "QQQ_TO_NDX"}:
@@ -808,6 +960,13 @@ class Handler(BaseHTTPRequestHandler):
             max_trades = int(params.get("max_trades", ["3"])[0])
             try:
                 payload = state(symbol, max_trades)
+                self.write(200, "application/json", json.dumps(payload, allow_nan=False).encode())
+            except Exception as exc:
+                self.write(500, "application/json", json.dumps({"error": str(exc)}).encode())
+            return
+        if parsed.path == "/api/confirmation":
+            try:
+                payload = confirmation_board()
                 self.write(200, "application/json", json.dumps(payload, allow_nan=False).encode())
             except Exception as exc:
                 self.write(500, "application/json", json.dumps({"error": str(exc)}).encode())
